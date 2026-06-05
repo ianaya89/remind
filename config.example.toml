@@ -1,0 +1,15 @@
+# remind config — copy to ~/.config/remind/config.toml
+# All keys optional. Env vars (REMIND_*) override these.
+
+# where reminders.json lives
+# dir = "~/.local/share/remind"
+
+# ntfy push to your phone. Easiest: run `remind ntfy setup` — it generates a
+# secret topic, fills these in, and prints a QR to scan in the ntfy app.
+# Or set them by hand (the topic name IS the secret — make it unguessable):
+# ntfy_server = "https://ntfy.sh"
+# ntfy_topic  = "change-me-to-something-secret"
+
+# where notifications go: "local" (OS banner), "ntfy" (phone push), or "both".
+# default "both". Also: remind sinks <mode> sets this for you.
+# sinks = "both"
