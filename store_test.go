@@ -60,10 +60,42 @@ func TestSortReminders(t *testing.T) {
 		{ID: 1, Due: now.Add(2 * time.Hour)},
 		{ID: 2, Due: now.Add(1 * time.Hour), Done: true},
 		{ID: 3, Due: now.Add(30 * time.Minute)},
+		{ID: 4, Due: now.Add(5 * time.Minute), Disabled: true},
 	}
 	sortReminders(rs)
-	// pending soonest first (3 then 1), done last (2)
-	if rs[0].ID != 3 || rs[1].ID != 1 || rs[2].ID != 2 {
-		t.Errorf("order = %d,%d,%d", rs[0].ID, rs[1].ID, rs[2].ID)
+	// active pending soonest first (3,1), then paused (4), then done (2)
+	if rs[0].ID != 3 || rs[1].ID != 1 || rs[2].ID != 4 || rs[3].ID != 2 {
+		t.Errorf("order = %d,%d,%d,%d", rs[0].ID, rs[1].ID, rs[2].ID, rs[3].ID)
+	}
+}
+
+func TestUpdateReminder(t *testing.T) {
+	dataRoot = t.TempDir()
+	r, _ := addReminder(Reminder{Message: "x", Due: time.Now(), CreatedAt: time.Now()})
+
+	ok, err := updateReminder(r.ID, func(r *Reminder) { r.Disabled = true; r.Message = "y" })
+	if err != nil || !ok {
+		t.Fatalf("update: ok=%v err=%v", ok, err)
+	}
+	rs, _ := loadReminders()
+	if !rs[0].Disabled || rs[0].Message != "y" {
+		t.Errorf("update not applied: %+v", rs[0])
+	}
+
+	if ok, _ := updateReminder(999, func(*Reminder) {}); ok {
+		t.Error("update of missing id should be false")
+	}
+}
+
+func TestLastCheckRoundtrip(t *testing.T) {
+	dataRoot = t.TempDir()
+	if _, ok := readLastCheck(); ok {
+		t.Error("expected no last check initially")
+	}
+	now := time.Now().Truncate(time.Second)
+	writeLastCheck(now)
+	got, ok := readLastCheck()
+	if !ok || !got.Equal(now) {
+		t.Errorf("readLastCheck = %v, %v; want %v", got, ok, now)
 	}
 }

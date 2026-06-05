@@ -199,6 +199,7 @@ type Reminder struct {
 	Due       time.Time `json:"due"`
 	Repeat    string    `json:"repeat,omitempty"`
 	Done      bool      `json:"done,omitempty"`
+	Disabled  bool      `json:"disabled,omitempty"` // paused: kept on record, never fires
 	CreatedAt time.Time `json:"created_at"`
 	FiredAt   time.Time `json:"fired_at,omitempty"`
 }
@@ -238,11 +239,21 @@ func nextOccur(t time.Time, repeat string) time.Time {
 	return t
 }
 
-// sortReminders orders pending-by-soonest first, then done last.
+// sortReminders orders active pending (soonest first), then paused, then done.
 func sortReminders(rs []Reminder) {
+	rank := func(r Reminder) int {
+		switch {
+		case r.Done:
+			return 2
+		case r.Disabled:
+			return 1
+		default:
+			return 0
+		}
+	}
 	sort.SliceStable(rs, func(i, j int) bool {
-		if rs[i].Done != rs[j].Done {
-			return !rs[i].Done
+		if ri, rj := rank(rs[i]), rank(rs[j]); ri != rj {
+			return ri < rj
 		}
 		return rs[i].Due.Before(rs[j].Due)
 	})

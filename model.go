@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -15,6 +16,8 @@ const (
 	modeAddWhen
 	modeConfirmDelete
 	modeHelp
+	modeSnooze
+	modeEditMsg
 )
 
 type tickMsg time.Time
@@ -86,6 +89,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateList(msg)
 		case modeAddMsg, modeAddWhen:
 			return m.updateAdd(msg)
+		case modeSnooze:
+			return m.updateSnooze(msg)
+		case modeEditMsg:
+			return m.updateEditMsg(msg)
 		case modeConfirmDelete:
 			return m.updateConfirm(msg)
 		case modeHelp:
@@ -131,6 +138,32 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.persist()
 			m.setStatus("repeat: " + repeatLabel(cur.Repeat))
 		}
+	case "p":
+		if cur := m.current(); cur != nil {
+			want := !cur.Disabled
+			updateReminder(cur.ID, func(r *Reminder) { r.Disabled = want })
+			m.reload()
+			if want {
+				m.setStatus("paused")
+			} else {
+				m.setStatus("resumed")
+			}
+		}
+	case "s":
+		if m.current() != nil {
+			m.mode = modeSnooze
+			m.input.SetValue("")
+			m.input.Placeholder = "snooze how long? (10m · 1h · 2d)"
+			m.input.Focus()
+		}
+	case "e":
+		if cur := m.current(); cur != nil {
+			m.mode = modeEditMsg
+			m.input.SetValue(cur.Message)
+			m.input.Placeholder = "edit message"
+			m.input.CursorEnd()
+			m.input.Focus()
+		}
 	case "d", "delete", "backspace":
 		if m.current() != nil {
 			m.mode = modeConfirmDelete
@@ -171,6 +204,63 @@ func (m model) updateAdd(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.input.Blur()
 		m.reload()
 		m.setStatus("added")
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
+
+func (m model) updateSnooze(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.mode = modeList
+		m.input.Blur()
+		return m, nil
+	case "enter":
+		d, err := parseDur(m.input.Value())
+		if err != nil {
+			m.setStatus("bad duration: " + m.input.Value())
+			return m, nil
+		}
+		if cur := m.current(); cur != nil {
+			due := time.Now().Add(d).Truncate(time.Minute)
+			updateReminder(cur.ID, func(r *Reminder) {
+				r.Due = due
+				r.Done = false
+				r.Disabled = false
+			})
+			m.reload()
+			m.setStatus("snoozed")
+		}
+		m.mode = modeList
+		m.input.Blur()
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
+
+func (m model) updateEditMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.mode = modeList
+		m.input.Blur()
+		return m, nil
+	case "enter":
+		val := strings.TrimSpace(m.input.Value())
+		if val == "" {
+			m.setStatus("message can't be empty")
+			return m, nil
+		}
+		if cur := m.current(); cur != nil {
+			updateReminder(cur.ID, func(r *Reminder) { r.Message = val })
+			m.reload()
+			m.setStatus("edited")
+		}
+		m.mode = modeList
+		m.input.Blur()
 		return m, nil
 	}
 	var cmd tea.Cmd

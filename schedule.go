@@ -6,7 +6,37 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// schedulerStatus reports whether the background checker is installed and
+// currently loaded/active, plus the path to its unit file.
+func schedulerStatus() (installed, loaded bool, detail string) {
+	switch runtime.GOOS {
+	case "darwin":
+		path := launchdPlistPath()
+		installed = fileExists(path)
+		if installed {
+			loaded = exec.Command("launchctl", "list", launchdLabel).Run() == nil
+		}
+		return installed, loaded, path
+	case "linux":
+		timer := filepath.Join(systemdDir(), "remind.timer")
+		installed = fileExists(timer)
+		if installed {
+			out, _ := exec.Command("systemctl", "--user", "is-active", "remind.timer").Output()
+			loaded = strings.TrimSpace(string(out)) == "active"
+		}
+		return installed, loaded, timer
+	default:
+		return false, false, "unsupported on " + runtime.GOOS
+	}
+}
 
 const launchdLabel = "com.ianaya89.remind"
 
@@ -123,6 +153,7 @@ Description=remind — check due reminders every minute
 OnBootSec=60
 OnUnitActiveSec=60
 AccuracySec=10s
+Persistent=true
 
 [Install]
 WantedBy=timers.target

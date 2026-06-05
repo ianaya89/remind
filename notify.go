@@ -28,6 +28,28 @@ func notify(cfg config, r Reminder) error {
 	return firstErr
 }
 
+// localNotifier reports which native notifier will be used and whether it's
+// available on this machine.
+func localNotifier() (name string, ok bool) {
+	switch runtime.GOOS {
+	case "darwin":
+		if _, err := exec.LookPath("terminal-notifier"); err == nil {
+			return "terminal-notifier", true
+		}
+		if _, err := exec.LookPath("osascript"); err == nil {
+			return "osascript", true
+		}
+		return "osascript (not found)", false
+	case "linux":
+		if _, err := exec.LookPath("notify-send"); err == nil {
+			return "notify-send", true
+		}
+		return "notify-send (not found — install libnotify)", false
+	default:
+		return "unsupported on " + runtime.GOOS, false
+	}
+}
+
 // notifyLocal raises a native OS banner: osascript/terminal-notifier on macOS,
 // notify-send on Linux.
 func notifyLocal(title, msg string) error {

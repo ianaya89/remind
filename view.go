@@ -40,6 +40,11 @@ func (m model) View() string {
 			msg = cur.Message
 		}
 		return m.overlay("Delete reminder", "“"+msg+"” — delete?", "y delete · any other key cancel")
+	case modeSnooze:
+		cur := m.curMsg()
+		return m.overlay("Snooze", m.input.View(), "“"+cur+"”\nenter snooze · esc cancel")
+	case modeEditMsg:
+		return m.overlay("Edit message", m.input.View(), "enter save · esc cancel")
 	case modeHelp:
 		return m.helpView()
 	}
@@ -61,22 +66,29 @@ func (m model) listView() string {
 			cursor = "▌ "
 		}
 		box := "[ ]"
-		if r.Done {
+		switch {
+		case r.Done:
 			box = "[x]"
+		case r.Disabled:
+			box = "[~]"
 		}
 		when := humanWhen(r.Due, now)
-		whenR := whenStyle.Render(fmt.Sprintf("%-20s", when))
-		if !r.Done && r.Due.Before(now) {
-			whenR = overdueStyle.Render(fmt.Sprintf("%-20s", when))
-		}
-		msg := r.Message
 		rep := ""
 		if r.Repeat != "" {
 			rep = repeatStyle.Render(" ↻" + r.Repeat)
 		}
-		line := fmt.Sprintf("%s %s %s%s", box, whenR, msg, rep)
-		if r.Done {
-			line = fmt.Sprintf("%s %s", box, doneStyle.Render(when+"  "+msg))
+		var line string
+		switch {
+		case r.Done:
+			line = fmt.Sprintf("%s %s", box, doneStyle.Render(when+"  "+r.Message))
+		case r.Disabled:
+			line = fmt.Sprintf("%s %s%s", box, dimStyle.Render(fmt.Sprintf("%-20s %s", "paused", r.Message)), rep)
+		default:
+			whenR := whenStyle.Render(fmt.Sprintf("%-20s", when))
+			if r.Due.Before(now) {
+				whenR = overdueStyle.Render(fmt.Sprintf("%-20s", when))
+			}
+			line = fmt.Sprintf("%s %s %s%s", box, whenR, r.Message, rep)
 		}
 		if i == m.cursor {
 			line = selStyle.Render(line)
@@ -88,8 +100,16 @@ func (m model) listView() string {
 	if m.status != "" {
 		b.WriteString(statusStyle.Render("  "+m.status) + "\n")
 	}
-	b.WriteString(footerStyle.Render("  a add · x done · r repeat · d delete · ? help · q quit"))
+	b.WriteString(footerStyle.Render("  a add · x done · s snooze · e edit · p pause · r repeat · d del · ? help · q quit"))
 	return b.String()
+}
+
+// curMsg is the message of the selected reminder, or "" if none.
+func (m model) curMsg() string {
+	if cur := m.current(); cur != nil {
+		return cur.Message
+	}
+	return ""
 }
 
 func (m model) helpView() string {
@@ -97,7 +117,10 @@ func (m model) helpView() string {
 		"j/k ↑/↓   move",
 		"a / n     add reminder",
 		"x / enter toggle done",
-		"r         cycle repeat (once→hourly→daily→weekly→weekdays)",
+		"s         snooze (10m · 1h · 2d)",
+		"e         edit message",
+		"p         pause / resume (kept, never fires)",
+		"r         cycle repeat (none→daily→weekdays→weekly→every 2w→monthly→yearly)",
 		"d         delete",
 		"g / G     top / bottom",
 		"q / esc   quit",

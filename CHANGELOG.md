@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `remind status` (alias `doctor`): health check — scheduler installed/running,
+  time of last check, sink config + notifier availability, and reminder counts.
+- `remind snooze <id> <dur>` and TUI `s`: postpone a reminder (also clears
+  done/paused). Duration accepts `10m`, `1h`, `2d`.
+- `remind edit <id> [--msg|--when|--repeat]` and TUI `e` (edit message): change a
+  reminder in place instead of delete + re-add.
+- `remind disable <id>` / `enable <id>` and TUI `p`: pause a reminder — kept on
+  record and listed, but never fires — then resume it.
+- `remind check` now records the time it last ran (surfaced by `remind status`).
+
+### Changed
+
+- systemd timer is now `Persistent=true`, so runs missed while the machine was
+  off are caught up on next boot (macOS launchd already catches up on wake).
+
 ## [0.1.0] - 2026-06-05
 
 First public release.

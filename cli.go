@@ -32,6 +32,16 @@ func main() {
 		runRm(args[1:])
 	case "done", "d":
 		runDone(args[1:])
+	case "snooze", "s":
+		runSnooze(args[1:])
+	case "edit", "e":
+		runEdit(args[1:])
+	case "disable", "pause":
+		runPause(args[1:], true)
+	case "enable", "resume":
+		runPause(args[1:], false)
+	case "status", "doctor":
+		runStatus()
 	case "check":
 		runCheck()
 	case "ntfy":
@@ -109,14 +119,21 @@ func runList() {
 	now := time.Now()
 	for _, r := range rs {
 		state := " "
-		if r.Done {
+		switch {
+		case r.Done:
 			state = "x"
+		case r.Disabled:
+			state = "~"
+		}
+		when := humanWhen(r.Due, now)
+		if r.Disabled {
+			when = "paused"
 		}
 		rep := ""
 		if r.Repeat != "" {
 			rep = "  ↻" + r.Repeat
 		}
-		fmt.Printf("[%s] #%-3d %-22s %s%s\n", state, r.ID, humanWhen(r.Due, now), r.Message, rep)
+		fmt.Printf("[%s] #%-3d %-22s %s%s\n", state, r.ID, when, r.Message, rep)
 	}
 }
 
@@ -154,6 +171,115 @@ func runDone(args []string) {
 	fmt.Printf("done #%d\n", id)
 }
 
+// argID parses the leading id argument or exits with a usage error.
+func argID(args []string, usage string) int {
+	if len(args) == 0 {
+		mustOK(fmt.Errorf("%s", usage))
+	}
+	id, ok := atoiSafe(args[0])
+	if !ok {
+		mustOK(fmt.Errorf("invalid id %q", args[0]))
+	}
+	return id
+}
+
+func notFound(found bool, id int) {
+	if !found {
+		fmt.Fprintf(os.Stderr, "no reminder #%d\n", id)
+		os.Exit(1)
+	}
+}
+
+// runSnooze: remind snooze <id> <dur>  — push due to now+dur, un-done, un-pause.
+func runSnooze(args []string) {
+	id := argID(args, "usage: remind snooze <id> <dur>   e.g. remind snooze 3 10m")
+	if len(args) < 2 {
+		mustOK(fmt.Errorf("usage: remind snooze <id> <dur>   e.g. remind snooze 3 10m"))
+	}
+	d, err := parseDur(strings.Join(args[1:], " "))
+	mustOK(err)
+	due := time.Now().Add(d).Truncate(time.Minute)
+	found, err := updateReminder(id, func(r *Reminder) {
+		r.Due = due
+		r.Done = false
+		r.Disabled = false
+	})
+	mustOK(err)
+	notFound(found, id)
+	fmt.Printf("snoozed #%d → %s\n", id, humanWhen(due, time.Now()))
+}
+
+// runEdit: remind edit <id> [--msg X] [--when X] [--repeat X]
+func runEdit(args []string) {
+	id := argID(args, `usage: remind edit <id> [--msg "..."] [--when "..."] [--repeat ...]`)
+	var newMsg, newWhen, newRepeat *string
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		next := func() string {
+			if i+1 >= len(rest) {
+				mustOK(fmt.Errorf("%s needs a value", rest[i]))
+			}
+			i++
+			return rest[i]
+		}
+		switch rest[i] {
+		case "--msg", "-m":
+			v := next()
+			newMsg = &v
+		case "--when", "-w":
+			v := next()
+			newWhen = &v
+		case "--repeat", "-r":
+			v := next()
+			newRepeat = &v
+		default:
+			mustOK(fmt.Errorf("unknown flag %q", rest[i]))
+		}
+	}
+	if newMsg == nil && newWhen == nil && newRepeat == nil {
+		mustOK(fmt.Errorf("nothing to change (use --msg/--when/--repeat)"))
+	}
+	var due time.Time
+	if newWhen != nil {
+		d, err := parseWhen(*newWhen, time.Now())
+		mustOK(err)
+		due = d
+	}
+	var rep string
+	if newRepeat != nil {
+		r, err := canonicalRepeat(*newRepeat)
+		mustOK(err)
+		rep = r
+	}
+	found, err := updateReminder(id, func(r *Reminder) {
+		if newMsg != nil {
+			r.Message = *newMsg
+		}
+		if newWhen != nil {
+			r.Due = due
+		}
+		if newRepeat != nil {
+			r.Repeat = rep
+		}
+	})
+	mustOK(err)
+	notFound(found, id)
+	fmt.Printf("edited #%d\n", id)
+}
+
+// runPause toggles the disabled (paused) flag: kept on record, never fires.
+func runPause(args []string, disable bool) {
+	verb := "disabled"
+	if !disable {
+		verb = "enabled"
+	}
+	id := argID(args, fmt.Sprintf("usage: remind %s <id>", map[bool]string{true: "disable", false: "enable"}[disable]))
+	found, err := updateReminder(id, func(r *Reminder) { r.Disabled = disable })
+	mustOK(err)
+	notFound(found, id)
+	fmt.Printf("%s #%d\n", verb, id)
+}
+
 // runCheck fires every due, not-done reminder. One-shots are marked done;
 // recurring ones advance to their next occurrence. Invoked by the scheduler.
 func runCheck() {
@@ -163,7 +289,7 @@ func runCheck() {
 	changed := false
 	for i := range rs {
 		r := &rs[i]
-		if r.Done || r.Due.After(now) {
+		if r.Done || r.Disabled || r.Due.After(now) {
 			continue
 		}
 		if err := notify(cfg, *r); err != nil {
@@ -182,6 +308,7 @@ func runCheck() {
 	if changed {
 		mustOK(saveReminders(rs))
 	}
+	writeLastCheck(now)
 }
 
 // runTest fires a sample notification through all sinks to verify config.
@@ -229,6 +356,71 @@ func runSinks(args []string) {
 	}
 }
 
+func checkMark(ok bool) string {
+	if ok {
+		return "✓"
+	}
+	return "✗"
+}
+
+// runStatus prints a health report: scheduler state, last check, sinks, counts.
+func runStatus() {
+	now := time.Now()
+	fmt.Println("remind", version)
+
+	installed, loaded, detail := schedulerStatus()
+	fmt.Println("\nScheduler:")
+	fmt.Printf("  %s installed   %s\n", checkMark(installed), detail)
+	fmt.Printf("  %s running\n", checkMark(loaded))
+	if t, ok := readLastCheck(); ok {
+		fmt.Printf("  last check  %s (%s ago)\n", t.Format("2006-01-02 15:04"), shortDur(now.Sub(t)))
+	} else {
+		fmt.Println("  last check  never")
+	}
+
+	fmt.Println("\nNotifications:")
+	fmt.Printf("  sinks  %s\n", cfg.sinks)
+	if cfg.usesLocal() {
+		name, ok := localNotifier()
+		fmt.Printf("  %s local  %s\n", checkMark(ok), name)
+	}
+	if cfg.usesNtfy() {
+		if cfg.ntfyTopic != "" {
+			fmt.Printf("  %s ntfy   %s\n", checkMark(true), ntfyURL(cfg))
+		} else {
+			fmt.Printf("  %s ntfy   no topic (run: remind ntfy setup)\n", checkMark(false))
+		}
+	}
+
+	rs, _ := loadReminders()
+	var pending, paused, done, overdue int
+	for _, r := range rs {
+		switch {
+		case r.Done:
+			done++
+		case r.Disabled:
+			paused++
+		default:
+			pending++
+			if r.Due.Before(now) {
+				overdue++
+			}
+		}
+	}
+	fmt.Printf("\nReminders: %d pending (%d overdue) · %d paused · %d done\n", pending, overdue, paused, done)
+
+	switch {
+	case !installed:
+		fmt.Println("\n⚠ scheduler not installed — reminders won't fire. Run: remind install")
+	case !loaded:
+		fmt.Println("\n⚠ scheduler installed but not running — re-run: remind install")
+	default:
+		if t, ok := readLastCheck(); ok && now.Sub(t) > 5*time.Minute {
+			fmt.Printf("\n⚠ last check was %s ago — scheduler may be stalled\n", shortDur(now.Sub(t)))
+		}
+	}
+}
+
 func runTUI() {
 	p := tea.NewProgram(newModel(), tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
@@ -246,6 +438,11 @@ Usage:
   remind ls                       list reminders
   remind rm <id>                  delete a reminder
   remind done <id>                mark a reminder done
+  remind snooze <id> <dur>        postpone (e.g. remind snooze 3 10m)
+  remind edit <id> [--msg|--when|--repeat ...]   change a reminder
+  remind disable <id>             pause (kept on record, never fires)
+  remind enable <id>              resume a paused reminder
+  remind status                   health check: scheduler, last run, sinks, counts
   remind check                    fire due reminders (run by the scheduler)
   remind ntfy setup [--force]     generate a phone-push topic + show QR to scan
   remind ntfy                     show the current ntfy topic, URL and QR

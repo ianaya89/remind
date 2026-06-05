@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // dataRoot is the resolved storage directory, set once at startup by config.
@@ -112,6 +113,11 @@ func removeReminder(id int) (bool, error) {
 }
 
 func markDone(id int) (bool, error) {
+	return updateReminder(id, func(r *Reminder) { r.Done = true })
+}
+
+// updateReminder applies fn to the reminder with the given id and saves.
+func updateReminder(id int, fn func(*Reminder)) (bool, error) {
 	rs, err := loadReminders()
 	if err != nil {
 		return false, err
@@ -119,7 +125,7 @@ func markDone(id int) (bool, error) {
 	found := false
 	for i := range rs {
 		if rs[i].ID == id {
-			rs[i].Done = true
+			fn(&rs[i])
 			found = true
 			break
 		}
@@ -128,4 +134,25 @@ func markDone(id int) (bool, error) {
 		return false, nil
 	}
 	return true, saveReminders(rs)
+}
+
+func lastCheckPath() string {
+	return filepath.Join(rootDir(), "lastcheck")
+}
+
+func writeLastCheck(t time.Time) {
+	_ = os.WriteFile(lastCheckPath(), []byte(t.Format(time.RFC3339)), 0o644)
+}
+
+// readLastCheck returns the time the scheduler last ran `remind check`.
+func readLastCheck() (time.Time, bool) {
+	b, err := os.ReadFile(lastCheckPath())
+	if err != nil {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, string(b))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
